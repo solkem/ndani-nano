@@ -1,0 +1,9 @@
+.DS_Store
+**/node_modules/
+**/dist/
+**/.pio/
+**/__pycache__/
+**/.env.local
+**/.env.*.local
+projects/edge-ai/docs/CLASSROOM_GUIDE.pdf
+projects/edge-ai/docs/Ndani_Edge_AI_Classroom_Slides.pptx
