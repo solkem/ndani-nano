@@ -55,6 +55,7 @@ export interface TrainingProgress {
 }
 
 export interface TrainingResult {
+  /** Training-set practice score, not held-out or device accuracy. */
   accuracy: number;
   loss: number;
   confusionMatrix?: number[][];

@@ -111,11 +111,12 @@ export function generatePortfolioHtml(
         <h3>Training Summary</h3>
         <p>Total samples: <strong>${totalSamples}</strong></p>
         <p>Gestures: <strong>${meta.gestures.length}</strong></p>
-        <p>Accuracy: <strong>${
-          meta.trainingAccuracy !== null
-            ? `${Math.round(meta.trainingAccuracy * 100)}%`
-            : 'Not recorded'
+        <p>Separate real examples (browser): <strong>${
+          meta.browserEvaluation && meta.browserEvaluation.dataRevision === meta.dataRevision
+            ? `${meta.browserEvaluation.correct} / ${meta.browserEvaluation.total} correct`
+            : 'Not measured'
         }</strong></p>
+        <p class="muted">A formative test, not verified device performance.</p>
       </div>
       <div class="card">
         <h3>Badges</h3>

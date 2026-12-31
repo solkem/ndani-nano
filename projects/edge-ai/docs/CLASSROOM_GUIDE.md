@@ -164,20 +164,20 @@ Walk around the room helping. Common issues:
 ### Train (10 min)
 
 1. Click "Next: Train Model"
-2. Watch the training progress — accuracy should climb above 70–80%
+2. Choose **Collect separate test examples** and capture three fresh examples for each class. These will not be used for training. Watch the practice score during training; it is not a test score.
 3. Training takes about 30 seconds for 3 gestures
 
 > **📽 SLIDE 3 on projector during training** — While students wait, point to the poster: "Right now, the AI is looking at all your 600-number patterns and learning the difference between them. That's what training is — finding the pattern."
 
-**If accuracy is low (below 60%):** Students can click **"Train More"** to run additional training rounds. Each round refines the model. They can also go back and collect more samples for weak gestures.
+**If the new-example score is low:** Collect varied training examples or make the gestures more distinct. Try more training, and collect a fresh reserved test set afterward. Repeatedly tuning against the same examples is practice, not an independent final test.
 
 ### Deploy to Arduino (10 min)
 
 This is the moment the AI goes from the laptop to the tiny board.
 
 1. Click **"Upload via Bluetooth"**
-2. A progress bar shows the upload (~10–20 seconds for a typical model)
-3. When it says **"Model deployed! ✓"** — the model is now running on the Arduino
+2. A progress bar shows the upload (allow at least a minute; the fixed inter-chunk delays alone total about 50 seconds, and BLE overhead varies)
+3. When it says **"Model deployed! ✓"** — the model is loaded on the Arduino; start on-board inference in Test
 
 **What to expect:**
 
@@ -186,6 +186,8 @@ This is the moment the AI goes from the laptop to the tiny board.
 - If it stalls or shows an error, click the upload button again — it will retry
 
 **⚠️ Important — RAM warning:** The model lives in the Arduino's memory, not saved to permanent storage. **If the USB cable wiggles loose or the board loses power, the model is gone** and students must re-upload. Tell students: **"Don't unplug your Arduino!"**
+
+**Teacher-only v1.2 demonstration (pending board validation):** Start on-board inference in Test. The built-in LED lights for the first listed class (if not Idle) when confidence is at least 80%. Keep USB power connected and disconnect Bluetooth; allow a new four-second window and repeat. Reconnect and return to Collect mode to stop. Do not attach external actuators for this demonstration. Power cycling still requires re-uploading.
 
 ---
 
@@ -205,7 +207,7 @@ Before the big contest, students test their own models using the **built-in 10-T
 6. Target rotates to the next gesture
 7. After 10 turns, they get a final score (e.g. 7/10 = 70%)
 
-**Key teaching moment:** The 10-Turn Challenge accuracy is usually **lower** than the training accuracy. That's normal! Training accuracy is "how well did it learn the examples." Challenge accuracy is "how well does it work in the real world." This gap is called **overfitting** — but you don't need to use that word with 5th graders. Just say: **"Training is like studying. The challenge is the real test."**
+**Key teaching moment:** The 10-Turn Challenge accuracy is usually **lower** than the training accuracy. That's normal! The practice score is "how well did it learn the examples." Challenge accuracy is "how well does it work in the real world." This gap is called **overfitting** — but you don't need to use that word with 5th graders. Just say: **"Training is like studying. The challenge is the real test."**
 
 **If a students score is low:** They can go back, collect more samples, and re-train. The "Train More" button lets them add rounds without starting over.
 

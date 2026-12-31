@@ -11,6 +11,7 @@ import {
   saveSessionMetaQueued,
   upsertSample,
 } from '../storage/db';
+import type { ModelTestingReport } from '../services/modelTestingService';
 import { debounce } from '../utils/debounce';
 
 interface SessionState {
@@ -36,6 +37,7 @@ interface SessionActions {
   setSamples: (samples: Sample[]) => Promise<void>;
   addSample: (sample: Sample) => Promise<void>;
   setTrainingAccuracy: (accuracy: number | null) => void;
+  setBrowserEvaluation: (report: ModelTestingReport | null) => void;
   recordTrainingSnapshot: (lockedTestSampleIds: string[]) => void;
   addBadge: (badgeId: BadgeId) => void;
   clearAwardedBadge: () => void;
@@ -190,6 +192,8 @@ export const useSessionStore = createStore<SessionStore>((set, get) => ({
     const session = ensureSession(get().session);
     const updatedMeta = bumpRevision(session, {
       dataRevision: session.dataRevision + 1,
+      browserEvaluation: null,
+      trainingAccuracy: null,
     });
     set({
       samples,
@@ -204,6 +208,8 @@ export const useSessionStore = createStore<SessionStore>((set, get) => ({
     const nextSamples = [...get().samples, sample];
     const updatedMeta = bumpRevision(session, {
       dataRevision: session.dataRevision + 1,
+      browserEvaluation: null,
+      trainingAccuracy: null,
     });
     set({
       samples: nextSamples,
@@ -216,6 +222,18 @@ export const useSessionStore = createStore<SessionStore>((set, get) => ({
   setTrainingAccuracy: (accuracy) => {
     const session = ensureSession(get().session);
     const updated = bumpRevision(session, { trainingAccuracy: accuracy });
+    set({ session: updated });
+    void saveSessionMetaQueued(updated);
+  },
+
+  setBrowserEvaluation: (report) => {
+    const session = ensureSession(get().session);
+    const updated = bumpRevision(session, {
+      browserEvaluation: report ? {
+        correct: report.correctSamples, total: report.totalSamples,
+        dataRevision: session.dataRevision,
+      } : null,
+    });
     set({ session: updated });
     void saveSessionMetaQueued(updated);
   },

@@ -3,6 +3,7 @@ import type { GestureLabel, Sample } from '../types';
 import {
   createRecommendedTestSplit,
   evaluateModelOnSamples,
+  evaluateReservedSamples,
   getHoldoutCoverageWarnings,
   MIN_TEST_SAMPLES_PER_CLASS,
   splitSamplesByDataset,
@@ -125,5 +126,23 @@ describe('modelTestingService', () => {
       missingCount: 1,
     });
     expect(warnings[0].message).toContain('"Fist" has too few samples');
+  });
+});
+
+describe('reserved real samples', () => {
+  it('does not evaluate training rows or duplicated IDs', () => {
+    const samples = [
+      makeSample('already-trained', 'wave', 1, 'train'),
+      makeSample('already-trained', 'wave', 1, 'test'),
+      makeSample('w1', 'wave', 2, 'test'),
+      makeSample('w2', 'wave', 3, 'test'),
+      makeSample('f1', 'fist', 4, 'test'),
+      makeSample('f2', 'fist', 5, 'test'),
+    ];
+    expect(evaluateReservedSamples(samples, LABELS, data => ({
+      prediction: data[0][0] < 4 ? 0 : 1, confidence: 0.9,
+    }))).toMatchObject({ correctSamples: 4, totalSamples: 4 });
+    expect(evaluateReservedSamples(samples.slice(0, 5), LABELS, () => ({ prediction: 0, confidence: 1 }))).toBeNull();
+    expect(evaluateReservedSamples(samples, LABELS.slice(0, 1), () => ({ prediction: 0, confidence: 1 }))).toBeNull();
   });
 });

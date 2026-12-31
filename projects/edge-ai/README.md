@@ -8,6 +8,12 @@ Ndani Nano Edge AI enables 5th-grade students to collect motion data, train a ne
 
 The current app includes the Spec v2 classroom flow: connection recovery, persistent sessions, knowledge checkpoints, and a final portfolio artifact.
 
+## Vision extension (experimental)
+
+The [vision extension roadmap](docs/VISION_EXTENSION_ROADMAP.md) records the independent-review recommendations, engineering gates, and a standalone local webcam Vision Lab. The XIAO camera integration and managed Chromebook validation are not yet complete. This is not an Edge Impulse workflow.
+
+Firmware v1.2 includes a built-in LED demonstration and powered inference after BLE disconnect; models are still RAM-only. These changes require physical-board validation before classroom use.
+
 ## Features
 
 - **Custom Gestures**: Students name their own gestures (2-8 classes) — not locked to presets
@@ -54,7 +60,7 @@ Connect → Preview → Collect → Train/Deploy → Test → Project Brief → 
 1. **Connect** — Plug in Arduino, pair via Bluetooth in Chrome
 2. **Preview Sensors** — Explore ax/ay/az and gx/gy/gz with student-paced mini challenges
 3. **Collect** — Name gestures and record labeled samples
-4. **Train/Deploy** — Train in browser and upload model via BLE
+4. **Train/Deploy** — Collect separate test examples, train in browser, check reserved examples, and upload model via BLE
 5. **Test** — Run live inference + challenge scoring
 6. **Project Brief** — Capture final reflection (student name, project name, problem, use case)
 7. **Portfolio** — Review outcomes and export/share student artifact

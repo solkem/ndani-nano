@@ -43,6 +43,8 @@ export interface SessionMeta {
   checkpointIds: CheckpointId[];
   currentStage: AppStage;
   trainingAccuracy: number | null;
+  // Optional for older sessions. Never interpret legacy trainingAccuracy as test accuracy.
+  browserEvaluation?: { correct: number; total: number; dataRevision: number } | null;
   dataRevision: number;
   lastTrainedDataRevision: number | null;
   lockedTestSampleIds: string[];

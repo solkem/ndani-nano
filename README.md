@@ -10,6 +10,8 @@ An open-source home for Arduino Nano projects, hands-on electronics and embedded
 
 Start with the [Edge AI quick start](projects/edge-ai/#quick-start) or [school customization guide](projects/edge-ai/CUSTOMIZE.md). Educators can use the [classroom guide](projects/edge-ai/docs/CLASSROOM_GUIDE.md) and [student handout](projects/edge-ai/docs/STUDENT_HANDOUT.md).
 
+The [experimental vision extension roadmap](projects/edge-ai/docs/VISION_EXTENSION_ROADMAP.md) covers the motion foundations, webcam lab, and staged XIAO feasibility testing. Vision hardware is not yet supported in the classroom app.
+
 ## Repository layout
 
 ```text

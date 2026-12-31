@@ -546,6 +546,7 @@ export function CollectPage({
                   </h1>
                   <p className="text-slate-600">
                     Record {samplesPerGestureGoal} {targetSplit} examples of each gesture.
+                    {targetSplit === 'test' && ' Make fresh movements; change speed, angle or who performs them. These examples are never used for training.'}
                   </p>
                 </div>
                 <div className="hidden sm:flex items-center gap-2">
@@ -673,11 +674,7 @@ export function CollectPage({
                       🎉 All Done!
                     </h2>
                     <button onClick={handleNext} className="btn-success w-full shadow-emerald-200">
-                      {appendMode
-                        ? 'Return to Testing →'
-                        : targetSplit === 'test'
-                        ? 'Next: Retrain Model →'
-                        : 'Next: Train Model →'}
+                      {targetSplit === 'test' ? 'Save Test Examples →' : 'Next: Train Model →'}
                     </button>
                   </div>
                 </div>

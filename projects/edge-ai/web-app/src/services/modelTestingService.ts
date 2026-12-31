@@ -256,3 +256,25 @@ export function evaluateModelOnSamples(
     sampleResults,
   };
 }
+
+/** Only score real, explicitly reserved examples with coverage of every class.
+ * This is formative browser evaluation; it is not an on-device benchmark.
+ */
+export function evaluateReservedSamples(
+  samples: Sample[],
+  labels: GestureLabel[],
+  predict: (sampleData: number[][]) => PredictionResult,
+): ModelTestingReport | null {
+  // A synthetic Idle class has no real held-out coverage.
+  if (labels.length < 2) return null;
+  const { trainingSamples, testingSamples } = splitSamplesByDataset(samples);
+  const trainIds = new Set(trainingSamples.map(sample => sample.id));
+  const seen = new Set<string>();
+  const unique = testingSamples.filter(sample => {
+    if (trainIds.has(sample.id) || seen.has(sample.id)) return false;
+    seen.add(sample.id);
+    return true;
+  });
+  if (getHoldoutCoverageWarnings(unique, labels).length) return null;
+  return evaluateModelOnSamples(unique, labels, predict);
+}

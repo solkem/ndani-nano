@@ -158,3 +158,17 @@ describe('TrainingService — sample size handling', () => {
     expect(result.prediction).toBeGreaterThanOrEqual(0);
   });
 });
+
+describe('training/test separation', () => {
+  it('augments only original training examples and never reserved rows', () => {
+    const service = new TrainingService();
+    const labels = makeLabels(['Wave', 'Fist']);
+    const samples = makeSamples(labels, 3);
+    const reserved = { ...makeSample(labels[0].id), split: 'test' as const };
+    const { xTensor, yTensor } = service.prepareData([...samples, reserved], labels);
+    try {
+      expect(xTensor.shape[0]).toBe(18);
+      expect(yTensor.shape[0]).toBe(18);
+    } finally { xTensor.dispose(); yTensor.dispose(); }
+  });
+});

@@ -49,6 +49,10 @@ jobs:
       - name: Install PlatformIO
         run: python -m pip install --upgrade platformio
 
+      - name: Test RAM upload transaction on host
+        run: |
+          g++ -std=c++17 -Wall -Wextra -I host-tests -I src host-tests/model_upload_test.cpp src/flash_storage.cpp -o /tmp/ndani-upload-test
+          /tmp/ndani-upload-test
       - name: Run native firmware tests
         run: pio test -e native
 
