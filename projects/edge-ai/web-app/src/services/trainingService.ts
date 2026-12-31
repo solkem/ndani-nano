@@ -31,6 +31,7 @@ const NORM_GYRO = 500.0;   // Gyroscope normalization (divide by this)
 
 export class TrainingService {
   private model: tf.LayersModel | null = null;
+  private trainedLabelIds: string | null = null;
 
   /**
    * Create the SimpleNN model architecture
@@ -84,7 +85,9 @@ export class TrainingService {
     console.log('Model created:');
     model.summary();
 
+    this.model?.dispose();
     this.model = model;
+    this.trainedLabelIds = null;
     return model;
   }
 
@@ -180,6 +183,16 @@ export class TrainingService {
    * the resulting model can distinguish the gesture from no motion.
    */
   prepareData(samples: Sample[], labels: GestureLabel[]) {
+    // Guard at the service boundary, not just the UI. Holdout samples must
+    // never be augmented or passed to fit().
+    samples = samples.filter(sample => sample.split !== 'test');
+    if (!samples.length || !labels.length || labels.some(label =>
+      !samples.some(sample => sample.label === label.id))) {
+      throw new Error('Collect training examples for every gesture first.');
+    }
+    if (samples.some(sample => !labels.some(label => label.id === sample.label))) {
+      throw new Error('Training data contains an unknown gesture.');
+    }
     // When there's only 1 gesture, add a synthetic "Idle" class
     const isSingleGesture = labels.length === 1;
     const effectiveLabels = isSingleGesture
@@ -238,7 +251,7 @@ export class TrainingService {
 
     // Convert to tensors
     const xTensor = tf.tensor3d(xs);
-    const yTensor = tf.oneHot(tf.tensor1d(ys, 'int32'), numClasses);
+    const yTensor = tf.tidy(() => tf.oneHot(tf.tensor1d(ys, 'int32'), numClasses));
 
     return { xTensor, yTensor, effectiveLabels };
   }
@@ -258,25 +271,27 @@ export class TrainingService {
     const numClasses = effectiveLabels.length;
 
     // Create or reuse model (for progressive training)
-    if (!this.model || this.model.outputShape[1] !== numClasses) {
+    const labelIds = JSON.stringify(effectiveLabels.map(l => l.id));
+    if (!this.model || this.model.outputShape[1] !== numClasses ||
+        (this.trainedLabelIds !== null && this.trainedLabelIds !== labelIds)) {
       this.model = this.createModel(numClasses);
     }
 
     // Log data statistics for debugging
-    const dataStats = xTensor.mean().dataSync()[0];
+    const dataStats = tf.tidy(() => xTensor.mean().dataSync()[0]);
     console.log(`Data mean: ${dataStats.toFixed(4)}`);
 
     // Training configuration
     const epochs = MODEL_CONFIG.EPOCHS;
     const batchSize = Math.min(16, Math.floor(samples.length / 2)); // Adaptive batch size
-    const validationSplit = 0.2;
+    // No row-level validation split: augmented siblings are correlated and
+    // the rows are ordered by class. Evaluate separate real captures instead.
 
     try {
       // Train model
       const history = await this.model.fit(xTensor, yTensor, {
         epochs,
         batchSize: Math.max(1, batchSize),
-        validationSplit,
         shuffle: true,
         callbacks: {
           onEpochEnd: (epoch, logs) => {
@@ -298,18 +313,18 @@ export class TrainingService {
       // Get final metrics — handle both 'acc' and 'accuracy' history keys
       const hist = history.history;
       const accHist = (hist.acc ?? hist.accuracy ?? []) as number[];
-      const valAccHist = (hist.val_acc ?? hist.val_accuracy ?? []) as number[];
-      const valLossHist = (hist.val_loss ?? []) as number[];
       const lossHist = (hist.loss ?? []) as number[];
 
       const finalEpoch = accHist.length - 1;
-      const accuracy = valAccHist[finalEpoch] ?? accHist[finalEpoch] ?? 0;
-      const loss = valLossHist[finalEpoch] ?? lossHist[finalEpoch] ?? 0;
+      const accuracy = accHist[finalEpoch] ?? 0;
+      const loss = lossHist[finalEpoch] ?? 0;
+
+      this.trainedLabelIds = labelIds;
 
       // Calculate model size
       const modelSizeKB = this.estimateModelSize();
 
-      console.log(`Training complete! Accuracy: ${((accuracy as number) * 100).toFixed(1)}%`);
+      console.log(`Training complete! Training-set accuracy: ${((accuracy as number) * 100).toFixed(1)}%`);
 
       return {
         accuracy: accuracy as number,

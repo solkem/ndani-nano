@@ -20,6 +20,7 @@
  */
 
 #include "flash_storage.h"
+#include <cmath>
 
 // ============================================================================
 // Storage Buffer (RAM-based)
@@ -30,7 +31,8 @@ static SimpleNNModel storedModel;
 static bool hasModel = false;
 
 // Upload buffer and state
-static uint8_t uploadBuffer[sizeof(SimpleNNModel)];
+static SimpleNNModel pendingModel;
+static uint8_t* const uploadBuffer = reinterpret_cast<uint8_t*>(&pendingModel);
 static UploadState currentUploadState = UPLOAD_IDLE;
 static uint32_t bytesReceived = 0;
 static uint32_t expectedSize = 0;
@@ -158,9 +160,9 @@ void beginModelUpload(uint32_t totalSize, uint32_t numClasses) {
     DEBUG_PRINT(numClasses);
     DEBUG_PRINTLN(" classes");
     
-    if (totalSize != sizeof(uploadBuffer)) {
+    if (totalSize != sizeof(pendingModel) || numClasses < 1 || numClasses > NN_MAX_CLASSES) {
         DEBUG_PRINT("Invalid model size, expected ");
-        DEBUG_PRINT(sizeof(uploadBuffer));
+        DEBUG_PRINT(sizeof(pendingModel));
         DEBUG_PRINT(" got ");
         DEBUG_PRINTLN(totalSize);
         currentUploadState = UPLOAD_ERROR;
@@ -168,7 +170,7 @@ void beginModelUpload(uint32_t totalSize, uint32_t numClasses) {
     }
     
     // Clear upload buffer
-    memset(uploadBuffer, 0, sizeof(uploadBuffer));
+    memset(uploadBuffer, 0, sizeof(pendingModel));
     memset(uploadLabels, 0, sizeof(uploadLabels));
     
     uploadNumClasses = numClasses;
@@ -183,13 +185,13 @@ bool receiveModelChunk(const uint8_t* data, uint16_t length, uint32_t offset) {
         return false;
     }
     
-    if (offset + length > sizeof(uploadBuffer)) {
+    if (offset > sizeof(pendingModel) || length == 0 || length > sizeof(pendingModel) - offset) {
         DEBUG_PRINTLN("Chunk exceeds buffer size");
         currentUploadState = UPLOAD_ERROR;
         return false;
     }
 
-    if (offset + length > expectedSize) {
+    if (offset > expectedSize || length > expectedSize - offset) {
         DEBUG_PRINT("Chunk exceeds expected upload size: end=");
         DEBUG_PRINT(offset + length);
         DEBUG_PRINT(" expectedSize=");
@@ -308,25 +310,37 @@ UploadStatus finalizeModelUpload(uint32_t expectedCrc32) {
         return STATUS_ERROR_CRC;
     }
 
-    memcpy(&storedModel, uploadBuffer, sizeof(SimpleNNModel));
-
-    if (storedModel.magic != SIMPLE_NN_MAGIC ||
-        storedModel.inputSize != NN_INPUT_SIZE ||
-        storedModel.hiddenSize != NN_HIDDEN_SIZE ||
-        storedModel.numClasses < 1 ||
-        storedModel.numClasses > NN_MAX_CLASSES) {
-        DEBUG_PRINTLN("Uploaded model header is invalid");
+    // Validate the staged model before touching the last known-good one.
+    if (pendingModel.magic != SIMPLE_NN_MAGIC ||
+        pendingModel.inputSize != NN_INPUT_SIZE ||
+        pendingModel.hiddenSize != NN_HIDDEN_SIZE ||
+        pendingModel.numClasses < 1 ||
+        pendingModel.numClasses > NN_MAX_CLASSES ||
+        uploadNumClasses != pendingModel.numClasses) {
         currentUploadState = UPLOAD_ERROR;
         return STATUS_ERROR_FORMAT;
     }
-
-    if (uploadNumClasses != 0 && uploadNumClasses != storedModel.numClasses) {
-        DEBUG_PRINT("Warning: START numClasses ");
-        DEBUG_PRINT(uploadNumClasses);
-        DEBUG_PRINT(" differs from payload header ");
-        DEBUG_PRINTLN(storedModel.numClasses);
+    for (uint32_t i = 0; i < pendingModel.numClasses; ++i) {
+        if (pendingModel.labels[i][0] == '\0' ||
+            !memchr(pendingModel.labels[i], '\0', LABEL_MAX_LEN)) {
+            currentUploadState = UPLOAD_ERROR;
+            return STATUS_ERROR_FORMAT;
+        }
     }
-    
+    for (float v : pendingModel.hiddenWeights) if (!std::isfinite(v)) {
+        currentUploadState = UPLOAD_ERROR; return STATUS_ERROR_FORMAT;
+    }
+    for (float v : pendingModel.hiddenBias) if (!std::isfinite(v)) {
+        currentUploadState = UPLOAD_ERROR; return STATUS_ERROR_FORMAT;
+    }
+    for (float v : pendingModel.outputWeights) if (!std::isfinite(v)) {
+        currentUploadState = UPLOAD_ERROR; return STATUS_ERROR_FORMAT;
+    }
+    for (float v : pendingModel.outputBias) if (!std::isfinite(v)) {
+        currentUploadState = UPLOAD_ERROR; return STATUS_ERROR_FORMAT;
+    }
+    memcpy(&storedModel, &pendingModel, sizeof(SimpleNNModel));
+
     hasModel = true;
     currentUploadState = UPLOAD_COMPLETE;
     

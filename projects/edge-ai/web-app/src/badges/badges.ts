@@ -36,7 +36,7 @@ export const BADGES: Record<BadgeId, BadgeDefinition> = {
     id: 'ai-trainer',
     icon: '🧠',
     name: 'AI Trainer',
-    criteria: 'Reached 80%+ training accuracy',
+    criteria: 'Completed a separate real-example check',
   },
   'edge-engineer': {
     id: 'edge-engineer',

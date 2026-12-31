@@ -16,6 +16,7 @@ import { exportForArduino, modelToSimpleNNBytes } from '../services/modelExportS
 import { bleModelUploadService, UploadProgress } from '../services/bleModelUploadService';
 import { getBLEService } from '../services/bleService';
 import { IdleClassBanner } from '../components/IdleClassBanner';
+import { evaluateReservedSamples, type ModelTestingReport } from '../services/modelTestingService';
 import { useSessionStore } from '../state/sessionStore';
 
 interface TrainPageProps {
@@ -23,6 +24,7 @@ interface TrainPageProps {
   labels: GestureLabel[];
   onComplete: (trainingService: TrainingService) => void;
   onCollectMoreData?: () => void;
+  onCollectTestData?: () => void;
 }
 
 export function TrainPage({
@@ -30,6 +32,7 @@ export function TrainPage({
   labels,
   onComplete,
   onCollectMoreData,
+  onCollectTestData,
 }: TrainPageProps) {
   const [isTraining, setIsTraining] = useState(false);
   const [isDone, setIsDone] = useState(false);
@@ -38,11 +41,12 @@ export function TrainPage({
   const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [progress, setProgress] = useState<TrainingProgress | null>(null);
   const [accuracy, setAccuracy] = useState<number | null>(null);
+  const [report, setReport] = useState<ModelTestingReport | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [trainingService] = useState(() => new TrainingService());
   const [hasModel, setHasModel] = useState(false);
   const [trainingCount, setTrainingCount] = useState(0);
-  const { setTrainingAccuracy, addBadge, recordTrainingSnapshot } = useSessionStore();
+  const { setTrainingAccuracy, addBadge, recordTrainingSnapshot, setBrowserEvaluation } = useSessionStore();
   const nonIdleGestureCount = useMemo(
     () => labels.filter((label) => label.name.trim().toLowerCase() !== 'idle').length,
     [labels],
@@ -74,7 +78,7 @@ export function TrainPage({
 
   // Check if we have samples to train with
   const hasSamples = trainingSamples.length > 0;
-  const hasEnoughSamples = labels.every(
+  const hasEnoughSamples = labels.length > 0 && labels.every(
     (label) => (trainingSampleCountByLabel.get(label.id) ?? 0) >= 3,
   );
 
@@ -100,6 +104,8 @@ export function TrainPage({
   const handleTrain = async () => {
     setIsTraining(true);
     setError(null);
+    setBrowserEvaluation(null);
+    setTrainingAccuracy(null);
 
     try {
       const result = await trainingService.train(trainingSamples, labels, (prog) => {
@@ -108,10 +114,12 @@ export function TrainPage({
 
       setAccuracy(result.accuracy);
       setTrainingAccuracy(result.accuracy);
+      const evaluation = evaluateReservedSamples(samples, labels, data => trainingService.predict(data));
+      setReport(evaluation);
+      setBrowserEvaluation(evaluation);
       recordTrainingSnapshot(testSamples.map((sample) => sample.id));
-      if (result.accuracy >= 0.8) {
-        addBadge('ai-trainer');
-      }
+      // Reward completing an honest evaluation, not achieving an arbitrary score.
+      if (evaluation) addBadge('ai-trainer');
       setIsDone(true);
       setIsTraining(false);
       setTrainingCount(prev => prev + 1);
@@ -130,6 +138,8 @@ export function TrainPage({
     setIsTraining(true);
     setIsDone(false);
     setError(null);
+    setBrowserEvaluation(null);
+    setTrainingAccuracy(null);
 
     try {
       const result = await trainingService.train(trainingSamples, labels, (prog) => {
@@ -138,10 +148,12 @@ export function TrainPage({
 
       setAccuracy(result.accuracy);
       setTrainingAccuracy(result.accuracy);
+      const evaluation = evaluateReservedSamples(samples, labels, data => trainingService.predict(data));
+      setReport(evaluation);
+      setBrowserEvaluation(evaluation);
       recordTrainingSnapshot(testSamples.map((sample) => sample.id));
-      if (result.accuracy >= 0.8) {
-        addBadge('ai-trainer');
-      }
+      // Reward completing an honest evaluation, not achieving an arbitrary score.
+      if (evaluation) addBadge('ai-trainer');
       setIsDone(true);
       setIsTraining(false);
       setTrainingCount(prev => prev + 1);
@@ -273,6 +285,11 @@ export function TrainPage({
               </div>
             )}
 
+            <div className="bg-indigo-50 border border-indigo-200 rounded-xl p-4 mb-6 text-left">
+              <h3 className="font-bold text-indigo-900">Save new gestures for the test</h3>
+              <p className="text-sm mb-2">These examples are never used to teach the model. Try a different speed or position. Test examples saved: {testSamples.length}.</p>
+              {onCollectTestData && <button onClick={onCollectTestData} className="btn-secondary text-sm">Collect separate test examples</button>}
+            </div>
             {/* Action Buttons */}
             <div className="space-y-4">
               {hasEnoughSamples ? (
@@ -348,7 +365,7 @@ export function TrainPage({
 
               <div className="grid grid-cols-2 gap-4">
                 <div className="bg-blue-50 rounded-2xl p-4 border border-blue-100">
-                  <div className="text-blue-600 text-sm font-bold mb-1">Accuracy</div>
+                  <div className="text-blue-600 text-sm font-bold mb-1">Training practice score</div>
                   <div className="text-3xl font-bold text-blue-700">
                     {formatAccuracy(progress.accuracy)}%
                   </div>
@@ -385,6 +402,19 @@ export function TrainPage({
                 <h3 className="text-xl font-bold text-emerald-900 mb-2">
                   Training Finished
                 </h3>
+                <p className="text-sm">Practice score: {formatAccuracy(accuracy)}% (examples the model learned from)</p>
+                <div className="mt-4 text-left bg-white rounded-xl p-4">
+                  <h4 className="font-bold">New-example check (browser)</h4>
+                  {report ? <>
+                    <p className="text-2xl font-bold">{report.correctSamples} / {report.totalSamples} correct</p>
+                    <p className="text-sm">{formatAccuracy(report.accuracy)}% — a small practice test, not proof of real-world performance.</p>
+                    <ul className="text-sm mt-2">
+                      {report.labelMetrics.map(metric => <li key={metric.labelId}>{metric.labelName}: {metric.tp} / {metric.support} correct</li>)}
+                    </ul>
+                    <p className="text-xs mt-2">If you tune or retrain using this feedback, collect new test examples for a final check.</p>
+                  </> : <p className="text-sm">Not measured. Collect at least 2 separate real examples of every class, including Idle if used.</p>}
+                  {onCollectTestData && <button onClick={onCollectTestData} className="btn-secondary text-sm mt-3">Collect a fresh test set</button>}
+                </div>
               </div>
 
               <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 text-left">
@@ -399,15 +429,13 @@ export function TrainPage({
               </div>
 
               {/* Progressive Training Option */}
-              {accuracy < 0.95 && (
-                <div className="bg-blue-50 rounded-xl p-4 border border-blue-200">
+              <div className="bg-blue-50 rounded-xl p-4 border border-blue-200">
                   <div className="flex items-start gap-3">
                     <span className="text-2xl"></span>
                     <div className="flex-grow text-left">
-                      <h4 className="font-bold text-blue-900 mb-1">Want Better Accuracy?</h4>
+                      <h4 className="font-bold text-blue-900 mb-1">Try another training round</h4>
                       <p className="text-sm text-blue-700 mb-3">
-                        Train again to improve the model! Each training session can help 
-                        the AI get better at recognizing your gestures.
+                        More training can help or hurt. Compare against new examples, not just your practice score.
                       </p>
                       <button
                         onClick={handleTrainMore}
@@ -418,7 +446,6 @@ export function TrainPage({
                     </div>
                   </div>
                 </div>
-              )}
 
               {onCollectMoreData && (
                 <div className="bg-indigo-50 rounded-xl p-4 border border-indigo-200">
@@ -447,7 +474,7 @@ export function TrainPage({
                   <div className="flex-grow">
                     <h4 className="font-bold text-amber-900 mb-1">Deploy to Arduino</h4>
                     <p className="text-sm text-amber-700 mb-3">
-                      Upload the model directly via Bluetooth or download as a C header file.
+                      Upload via Bluetooth, then start on-board testing. Experimental firmware v1.2 adds a built-in LED demonstration: the first listed gesture (unless it is Idle) turns it on at 80% confidence or higher. Keep the board powered to try it without Bluetooth. Models are still lost on power-off.
                     </p>
 
                     <div className="space-y-3">

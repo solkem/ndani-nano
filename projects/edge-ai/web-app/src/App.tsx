@@ -52,7 +52,7 @@ function App() {
   const [trainingService, setTrainingService] = useState<TrainingService | null>(null);
   const [activeCheck, setActiveCheck] = useState<KnowledgeCheck | null>(null);
   const [pendingStage, setPendingStage] = useState<AppStageType | null>(null);
-  const [collectMode, setCollectMode] = useState<'default' | 'append-train' | 'edit-existing'>('default');
+  const [collectMode, setCollectMode] = useState<'default' | 'append-train' | 'collect-test' | 'edit-existing'>('default');
 
 
   const initializeSession = useSessionStore((state) => state.initialize);
@@ -179,6 +179,11 @@ function App() {
 
   const handleCollectMoreData = () => {
     setCollectMode('append-train');
+    goToStage(AppStage.COLLECT);
+  };
+
+  const handleCollectTestData = () => {
+    setCollectMode('collect-test');
     goToStage(AppStage.COLLECT);
   };
 
@@ -328,6 +333,16 @@ function App() {
               requiredSamplesPerGesture={3}
               onCancel={handleCancelAppendCollect}
             />
+          ) : collectMode === 'collect-test' ? (
+            <CollectPage
+              onComplete={handleAppendCollectComplete}
+              initialLabels={labels}
+              initialSamples={samples.filter(sample => sample.split !== 'test')}
+              targetSplit="test"
+              appendMode
+              requiredSamplesPerGesture={3}
+              onCancel={handleCancelAppendCollect}
+            />
           ) : collectMode === 'edit-existing' ? (
             <CollectPage
               onComplete={handleAppendCollectComplete}
@@ -352,6 +367,7 @@ function App() {
             labels={labels}
             onComplete={handleTrainComplete}
             onCollectMoreData={handleCollectMoreData}
+            onCollectTestData={handleCollectTestData}
           />
         )}
 

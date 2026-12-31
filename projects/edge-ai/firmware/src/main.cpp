@@ -23,7 +23,7 @@ SensorReader *sensor = nullptr;
 uint8_t currentMode = MODE_COLLECT;
 uint32_t sampleIntervalMs = 1000 / DEFAULT_SAMPLE_RATE_HZ;
 unsigned long lastSampleTime = 0;
-unsigned long lastConnectTime = 0;
+
 
 // Statistics
 uint32_t uptimeSeconds = 0;
@@ -126,6 +126,7 @@ BLECharacteristic modelStatusChar(MODEL_STATUS_UUID, BLERead | BLENotify, 4);
 static uint32_t uploadExpectedSize = 0;
 static uint32_t uploadExpectedCrc = 0;
 static uint8_t uploadNumClasses = 0;
+static unsigned long lastUploadActivity = 0;
 
 static uint32_t readU32LE(const uint8_t *bytes) {
   return ((uint32_t)bytes[0]) | ((uint32_t)bytes[1] << 8) |
@@ -192,6 +193,7 @@ void handleModelUpload() {
   if (!modelUploadChar.written())
     return;
 
+  lastUploadActivity = millis();
   int len = modelUploadChar.valueLength();
   if (len < 1)
     return;
@@ -221,7 +223,8 @@ void handleModelUpload() {
             data[5], data[6], data[7], data[8], (unsigned long)uploadExpectedCrc);
     DEBUG_PRINTLN(startBuf);
 
-    if (uploadExpectedSize > MAX_MODEL_SIZE) {
+    if (uploadExpectedSize != sizeof(SimpleNNModel) || uploadNumClasses < 1 || uploadNumClasses > NN_MAX_CLASSES) {
+      cancelModelUpload();
       updateModelStatus(UPLOAD_ERROR, 0, STATUS_ERROR_SIZE);
       return;
     }
@@ -230,13 +233,19 @@ void handleModelUpload() {
 
     // Parse class labels from remaining bytes (bounds-checked)
     int offset = 10;
-    for (int i = 0; i < uploadNumClasses && offset < len; i++) {
+    for (int i = 0; i < uploadNumClasses; i++) {
+      if (offset >= len) {
+        cancelModelUpload();
+        updateModelStatus(UPLOAD_ERROR, 0, STATUS_ERROR_FORMAT);
+        return;
+      }
       // Find null terminator within remaining buffer
       int remaining = len - offset;
       const void *term = memchr(&data[offset], '\0', remaining);
       if (!term) {
         // Label not null-terminated — reject to prevent OOB read
         DEBUG_PRINTLN("Label not null-terminated, rejecting");
+        cancelModelUpload();
         updateModelStatus(UPLOAD_ERROR, 0, STATUS_ERROR_FORMAT);
         return;
       }
@@ -282,6 +291,8 @@ void handleModelUpload() {
 
       // Reload the model into SimpleNN inference engine
       if (reloadModel()) {
+        resetInferenceWindow();
+        digitalWrite(LED_BUILTIN, LOW);
         updateModelStatus(UPLOAD_COMPLETE, 100, STATUS_SUCCESS);
         updateDeviceInfo(); // Update device info with new model status
         DEBUG_PRINTLN("SimpleNN model reload successful!");
@@ -319,9 +330,11 @@ void setup() {
   // Initialize serial for debugging
   Serial.begin(115200);
   delay(1000); // Wait for serial connection
+  pinMode(LED_BUILTIN, OUTPUT);
+  digitalWrite(LED_BUILTIN, LOW);
 
   DEBUG_PRINTLN("=================================");
-  DEBUG_PRINTLN("Ndani Nano Edge AI v1.1");
+  DEBUG_PRINTLN("Ndani Nano Edge AI v1.2");
   DEBUG_PRINTLN("=================================");
 
   // Initialize sensor
@@ -402,120 +415,105 @@ void setup() {
 // ============================================================================
 // MAIN LOOP
 // ============================================================================
+// Initial classroom demonstration: built-in LED only; no external actuator.
+// First class is the target, and an Idle label is never an action.
+static bool firstClassIsAction() {
+  const char *label = getStoredModelLabel(0);
+  return !(strlen(label) == 4 &&
+    (label[0] == 'I' || label[0] == 'i') &&
+    (label[1] == 'D' || label[1] == 'd') &&
+    (label[2] == 'L' || label[2] == 'l') &&
+    (label[3] == 'E' || label[3] == 'e'));
+}
+
 void loop() {
-  // Wait for BLE central to connect
-  BLEDevice central = BLE.central();
+  static bool wasConnected = false;
+  static unsigned long lastPredictionTime = 0;
+  const unsigned long now = millis();
+  BLE.poll();
+  const bool connected = BLE.connected();
 
-  if (central) {
-    DEBUG_PRINT("Connected to: ");
-    DEBUG_PRINTLN(central.address());
-
-    // Debounce reconnections
-    if (millis() - lastConnectTime < RECONNECT_DEBOUNCE_MS) {
-      delay(RECONNECT_DEBOUNCE_MS);
+  if (connected != wasConnected) {
+    if (connected) {
+      updateDeviceInfo();
+    } else {
+      // Abandoned transfer must not suspend local inference or replace a model.
+      if (getUploadState() == UPLOAD_RECEIVING) cancelModelUpload();
+      resetInferenceWindow();
+      digitalWrite(LED_BUILTIN, LOW);
+      BLE.advertise();
     }
-    lastConnectTime = millis();
-
-    // Update device info on connection
-    updateDeviceInfo();
-
-    // Main loop while connected
-    while (central.connected()) {
-      // Update uptime counter
-      if (millis() - lastUptimeUpdate >= 1000) {
-        uptimeSeconds++;
-        lastUptimeUpdate = millis();
-      }
-
-      // Check for mode changes
-      if (modeChar.written()) {
-        currentMode = modeChar.value();
-        DEBUG_PRINT("Mode changed to: ");
-        DEBUG_PRINTLN(currentMode == MODE_COLLECT ? "COLLECT" : "INFERENCE");
-
-        // Reset inference buffer on mode transitions so stale frames do not
-        // pollute first predictions after switching workflows.
-        resetInferenceWindow();
-
-        // Update device info when mode changes
-        updateDeviceInfo();
-      }
-
-      // Handle model upload commands
-      handleModelUpload();
-
-      // Skip sensor sampling during model upload to keep the main loop fast.
-      // This prevents BLE chunk writes from being missed due to the firmware
-      // being busy with sensor reads while the next chunk arrives.
-      if (getUploadState() == UPLOAD_RECEIVING) {
-        delay(1);
-        continue;
-      }
-
-      // Sample at configured rate
-      if (millis() - lastSampleTime >= sampleIntervalMs) {
-        lastSampleTime = millis();
-
-        SensorPacket packet;
-        if (sensor->read(packet)) {
-          totalSamples++;
-
-          if (currentMode == MODE_COLLECT) {
-            // Stream raw sensor data over BLE
-            sensorChar.writeValue((uint8_t *)&packet, sizeof(packet));
-
-          } else if (currentMode == MODE_INFERENCE) {
-            // Add sample to inference buffer
-            addSample(packet.ax, packet.ay, packet.az, packet.gx, packet.gy,
-                      packet.gz);
-
-            // Run inference when window is ready
-            if (isWindowReady()) {
-              float confidence;
-              int prediction = runInference(&confidence);
-
-              if (prediction >= 0) {
-                // Send inference result
-                uint8_t result[4];
-                result[0] = (uint8_t)prediction;
-                result[1] = (uint8_t)(confidence * 100);
-                result[2] = INFERENCE_STATUS_NONE;
-                result[3] = 0; // Reserved
-
-                inferenceChar.writeValue(result, 4);
-                inferenceCount++;
-
-                DEBUG_PRINT("Prediction: ");
-                DEBUG_PRINT(prediction);
-                DEBUG_PRINT(" (");
-                DEBUG_PRINT((int)(confidence * 100));
-                DEBUG_PRINTLN("%)");
-              } else if (!isModelLoaded()) {
-                // Explicit no-model signal for the web app UI.
-                uint8_t result[4];
-                result[0] = INFERENCE_PREDICTION_NO_MODEL;
-                result[1] = 0;
-                result[2] = INFERENCE_STATUS_NO_MODEL;
-                result[3] = 0;
-
-                inferenceChar.writeValue(result, 4);
-              }
-
-              // Slide window for next inference
-              slideWindow();
-            }
-          }
-        }
-      }
-
-      // Small delay to prevent busy-waiting
-      delay(1);
-    }
-
-    DEBUG_PRINT("Disconnected from: ");
-    DEBUG_PRINTLN(central.address());
+    wasConnected = connected;
   }
 
-  // Small delay when not connected
-  delay(10);
+  if (now - lastUptimeUpdate >= 1000) {
+    uptimeSeconds += (now - lastUptimeUpdate) / 1000;
+    lastUptimeUpdate = now;
+  }
+
+  if (connected) {
+    if (modeChar.written()) {
+      const uint8_t requested = modeChar.value();
+      if (requested == MODE_COLLECT || requested == MODE_INFERENCE) {
+        currentMode = requested;
+        resetInferenceWindow();
+        digitalWrite(LED_BUILTIN, LOW);
+        updateDeviceInfo();
+      }
+    }
+    handleModelUpload();
+  }
+
+  if (getUploadState() == UPLOAD_RECEIVING && millis() - lastUploadActivity > 10000) {
+    cancelModelUpload();
+    if (connected) updateModelStatus(UPLOAD_ERROR, 0, STATUS_ERROR_FORMAT);
+  }
+  if (getUploadState() == UPLOAD_RECEIVING) {
+    resetInferenceWindow();
+    digitalWrite(LED_BUILTIN, LOW);
+    delay(1);
+    return;
+  }
+
+  // If samples stop arriving, fail off rather than leave the output latched.
+  if (now - lastPredictionTime > 1000) digitalWrite(LED_BUILTIN, LOW);
+
+  // Collect mode needs a central; inference mode continues whenever powered.
+  if ((connected || currentMode == MODE_INFERENCE) &&
+      now - lastSampleTime >= sampleIntervalMs) {
+    lastSampleTime = now;
+    SensorPacket packet;
+    if (sensor->read(packet)) {
+      totalSamples++;
+      if (currentMode == MODE_COLLECT) {
+        if (connected) sensorChar.writeValue((uint8_t *)&packet, sizeof(packet));
+      } else if (currentMode == MODE_INFERENCE) {
+        addSample(packet.ax, packet.ay, packet.az, packet.gx, packet.gy, packet.gz);
+        if (isWindowReady()) {
+          float confidence = 0;
+          const int prediction = runInference(&confidence);
+          if (prediction >= 0) {
+            lastPredictionTime = now;
+            digitalWrite(LED_BUILTIN, prediction == 0 &&
+              confidence >= 0.80f && firstClassIsAction() ? HIGH : LOW);
+            inferenceCount++;
+            if (connected) {
+              uint8_t result[4] = {(uint8_t)prediction, (uint8_t)(confidence * 100),
+                                   INFERENCE_STATUS_NONE, 0};
+              inferenceChar.writeValue(result, 4);
+            }
+          } else {
+            digitalWrite(LED_BUILTIN, LOW);
+            if (connected && !isModelLoaded()) {
+              uint8_t result[4] = {INFERENCE_PREDICTION_NO_MODEL, 0,
+                                   INFERENCE_STATUS_NO_MODEL, 0};
+              inferenceChar.writeValue(result, 4);
+            }
+          }
+          slideWindow();
+        }
+      }
+    }
+  }
+  delay(1);
 }
